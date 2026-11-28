@@ -5,9 +5,10 @@ use serde::{Deserialize, Serialize};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[serde(rename_all = "lowercase")]
 pub enum Direction {
+    #[default]
     Both,
     Send,
     Receive,
@@ -68,6 +69,12 @@ impl Default for Settings {
     }
 }
 
+fn default_true() -> bool {
+    true
+}
+
+/// ฟิลด์ที่เพิ่มใหม่ในอนาคตต้องมี `#[serde(default)]` เสมอ
+/// ไม่งั้น config ของผู้ใช้เดิมจะโหลดไม่ได้
 #[derive(Serialize, Deserialize, Debug, Clone)]
 pub struct Peer {
     pub id: String,
@@ -76,8 +83,11 @@ pub struct Peer {
     pub port: u16,
     /// public key (base64) ที่ได้ตอนจับคู่ ใช้ยืนยันตัวตนทุกครั้งที่เชื่อมต่อ
     pub pubkey: String,
+    #[serde(default = "default_true")]
     pub enabled: bool,
+    #[serde(default)]
     pub direction: Direction,
+    #[serde(default)]
     pub paired_at: u64,
 }
 
@@ -93,11 +103,42 @@ impl Store {
         dir.join("config.json")
     }
 
-    pub fn load(dir: &Path) -> Store {
-        fs::read(Self::path(dir))
-            .ok()
-            .and_then(|b| serde_json::from_slice(&b).ok())
-            .unwrap_or_default()
+    /// โหลดการตั้งค่า คืนค่า (store, ข้อความเตือน)
+    /// ถ้ามีไฟล์แต่อ่านไม่ได้ จะย้ายไฟล์เดิมไปเป็น config.json.broken-<เวลา> ก่อน
+    /// แล้วเริ่มด้วยค่าเริ่มต้น เพื่อไม่ให้การบันทึกครั้งถัดไปเขียนทับรายการเครื่องของผู้ใช้
+    pub fn load(dir: &Path) -> (Store, Option<String>) {
+        let path = Self::path(dir);
+        let bytes = match fs::read(&path) {
+            Ok(b) => b,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return (Store::default(), None),
+            Err(e) => {
+                eprintln!("config read failed: {e}");
+                return (Store::default(), Some(Self::set_aside(dir, "อ่านไฟล์การตั้งค่าไม่ได้")));
+            }
+        };
+        match serde_json::from_slice(&bytes) {
+            Ok(store) => (store, None),
+            Err(e) => {
+                eprintln!("config parse failed: {e}");
+                (Store::default(), Some(Self::set_aside(dir, "ไฟล์การตั้งค่าเสียหาย")))
+            }
+        }
+    }
+
+    /// ย้ายไฟล์ config ที่ใช้ไม่ได้ไปเก็บสำรอง แล้วคืนข้อความเตือนสำหรับผู้ใช้
+    fn set_aside(dir: &Path, what: &str) -> String {
+        let path = Self::path(dir);
+        let backup = dir.join(format!("config.json.broken-{}", now_secs()));
+        match fs::rename(&path, &backup) {
+            Ok(()) => format!(
+                "{what} จึงเริ่มด้วยค่าเริ่มต้น (อาจต้องจับคู่เครื่องใหม่) ไฟล์เดิมเก็บสำรองไว้ที่ {}",
+                backup.display()
+            ),
+            Err(_) => format!(
+                "{what} จึงเริ่มด้วยค่าเริ่มต้น (อาจต้องจับคู่เครื่องใหม่) ให้ตรวจสิทธิ์ของไฟล์ {}",
+                path.display()
+            ),
+        }
     }
 
     pub fn save(&self, dir: &Path) -> Result<(), String> {
@@ -143,4 +184,53 @@ pub fn now_secs() -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map(|d| d.as_secs())
         .unwrap_or(0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn temp_dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("cliplink-test-{tag}-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&d);
+        fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    #[test]
+    fn missing_config_loads_defaults_without_warning() {
+        let d = temp_dir("missing");
+        let (store, warn) = Store::load(&d);
+        assert!(store.peers.is_empty());
+        assert!(warn.is_none());
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn broken_config_is_kept_aside_not_overwritten() {
+        let d = temp_dir("broken");
+        fs::write(Store::path(&d), b"{ not json").unwrap();
+        let (store, warn) = Store::load(&d);
+        assert!(store.peers.is_empty());
+        assert!(warn.is_some());
+        assert!(!Store::path(&d).exists(), "ไฟล์เสียต้องถูกย้ายออกไป");
+        let backups: Vec<_> = fs::read_dir(&d)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().starts_with("config.json.broken-"))
+            .collect();
+        assert_eq!(backups.len(), 1);
+        assert_eq!(fs::read(backups[0].path()).unwrap(), b"{ not json");
+        let _ = fs::remove_dir_all(&d);
+    }
+
+    #[test]
+    fn peer_without_optional_fields_still_parses() {
+        let json = r#"{"peers":[{"id":"abc","name":"Mac","host":"10.0.0.2","port":47800,"pubkey":"k"}]}"#;
+        let store: Store = serde_json::from_str(json).unwrap();
+        let p = &store.peers[0];
+        assert!(p.enabled);
+        assert_eq!(p.direction, Direction::Both);
+        assert_eq!(p.paired_at, 0);
+    }
 }

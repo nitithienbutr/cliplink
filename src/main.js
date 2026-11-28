@@ -69,6 +69,7 @@ function render() {
 
   // banners
   const b = [];
+  for (const w of s.warnings ?? []) b.push(`<div class="banner bad">${esc(w)}</div>`);
   if (s.listen_error) b.push(`<div class="banner bad">${esc(s.listen_error)} — เครื่องอื่นจะส่งมาที่เครื่องนี้ไม่ได้</div>`);
   if (s.hotkey_error) b.push(`<div class="banner warn">${esc(s.hotkey_error)} — ลองเลือกปุ่มลัดอื่น</div>`);
   if (s.restart_needed) b.push(`<div class="banner warn">เปลี่ยนพอร์ตแล้ว ต้องออกจาก ClipLink แล้วเปิดใหม่จึงจะมีผล</div>`);

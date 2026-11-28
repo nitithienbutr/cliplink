@@ -77,6 +77,8 @@ struct Inner {
     listening_port: u16,
     /// เวอร์ชันแอป/โปรโตคอลของแต่ละเครื่อง ที่รู้จากการคุยกันล่าสุด
     peer_versions: HashMap<String, (String, u32)>,
+    /// คำเตือนตอนเปิดแอป (กุญแจ/การตั้งค่ามีปัญหา) แสดงเป็นแถบด้านบนของหน้าต่าง
+    warnings: Vec<String>,
 }
 
 struct App {
@@ -277,6 +279,11 @@ async fn handle_conn(
             ch.send(&Msg::Ack { ok: true, reason: None }).await
         }
         Purpose::Pair => {
+            if app.ident.temporary {
+                return ch
+                    .send(&Msg::Ack { ok: false, reason: Some(TEMP_KEY_PAIR.into()) })
+                    .await;
+            }
             ch.send(&app.hello(Purpose::Pair)).await?;
             run_pair(h, app, ch, id, name, remote_ip, port, "responder").await;
             Ok(())
@@ -395,14 +402,25 @@ async fn run_pair(
     notify(&h);
 }
 
+/// ข้อความเมื่อจับคู่ไม่ได้เพราะยังใช้กุญแจชั่วคราว (ดู identity.rs)
+const TEMP_KEY_PAIR: &str =
+    "ปลายทางยังเข้าถึงกุญแจใน Keychain ไม่ได้ ให้เปิด ClipLink เครื่องนั้นใหม่แล้วกด “Always Allow” ก่อนจับคู่";
+
 async fn pair_initiate(h: AppHandle, app: Shared, host: String, port: u16) -> Result<(), String> {
+    if app.ident.temporary {
+        return Err("เครื่องนี้ยังเข้าถึงกุญแจใน Keychain ไม่ได้ ให้ออกจาก ClipLink แล้วเปิดใหม่ \
+                    แล้วกด “Always Allow” ก่อนจับคู่"
+            .into());
+    }
     let mut ch = proto::connect(&host, port, &app.ident.private).await?;
     if ch.remote_id() == app.ident.id {
         return Err("นี่คือเครื่องของคุณเอง".into());
     }
     ch.send(&app.hello(Purpose::Pair)).await?;
-    let Msg::Hello { id, name, port: their_port, purpose: Purpose::Pair, .. } = ch.recv().await? else {
-        return Err("อีกเครื่องตอบกลับไม่ถูกต้อง".into());
+    let (id, name, their_port) = match ch.recv().await? {
+        Msg::Hello { id, name, port, purpose: Purpose::Pair, .. } => (id, name, port),
+        Msg::Ack { reason: Some(r), .. } => return Err(r),
+        _ => return Err("อีกเครื่องตอบกลับไม่ถูกต้อง".into()),
     };
     if id != ch.remote_id() {
         return Err("รหัสเครื่องไม่ตรงกับกุญแจ".into());
@@ -837,6 +855,7 @@ struct UiState {
     peers: Vec<PeerView>,
     discovered: Vec<Discovered>,
     activity: Vec<Activity>,
+    warnings: Vec<String>,
 }
 
 #[tauri::command]
@@ -888,6 +907,7 @@ fn get_state(h: AppHandle, app: State<'_, Shared>) -> UiState {
                 .collect(),
             discovered,
             activity: i.activity.iter().cloned().collect(),
+            warnings: i.warnings.clone(),
         }
     })
 }
@@ -1066,8 +1086,10 @@ pub fn run() {
         .setup(|app| {
             let h = app.handle().clone();
             let dir = app.path().app_config_dir()?;
-            let store = Store::load(&dir);
+            let (store, config_warning) = Store::load(&dir);
             let ident = identity::load_or_create(&dir).map_err(|e| e.to_string())?;
+            let warnings: Vec<String> =
+                config_warning.into_iter().chain(ident.warning.clone()).collect();
             let port = store.settings.port;
             let shared: Shared = Arc::new(App {
                 inner: Mutex::new(Inner {
@@ -1079,6 +1101,7 @@ pub fn run() {
                     hotkey_error: None,
                     listening_port: port,
                     peer_versions: HashMap::new(),
+                    warnings: warnings.clone(),
                 }),
                 ident,
                 dir,
@@ -1089,6 +1112,9 @@ pub fn run() {
                 version: app.package_info().version.to_string(),
             });
             shared.save();
+            for w in &warnings {
+                shared.log("error", "", w.clone());
+            }
             app.manage(shared.clone());
 
             #[cfg(target_os = "macos")]

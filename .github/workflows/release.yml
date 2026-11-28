@@ -165,18 +165,28 @@ jobs:
           path: dist/*
           retention-days: 14
 
-      - name: Commit version and tag
+      # push เฉพาะ commit เลขเวอร์ชัน ยังไม่สร้าง tag — tag จะถูกสร้างพร้อม Release ในขั้นถัดไป
+      # ถ้าสร้าง Release ไม่สำเร็จ จะได้สั่งรันใหม่ด้วยเลขเดิมได้ (ไม่ติด "มีเวอร์ชันอยู่แล้ว")
+      - name: Commit version
         if: env.MODE == 'release' && github.event_name == 'workflow_dispatch'
         run: |
+          set -euo pipefail
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git checkout -- src-tauri/tauri.conf.json || true
           ./installer/bump-version.sh "$VERSION" >/dev/null
           git add src-tauri/tauri.conf.json src-tauri/Cargo.toml "release-notes/v$VERSION.md"
           git add src-tauri/Cargo.lock 2>/dev/null || true
-          git commit -m "v$VERSION"
-          git tag "v$VERSION"
-          git push origin "HEAD:${GITHUB_REF_NAME}" "v$VERSION"
+          # ปล่อยเลขเดียวกับที่อยู่ในโค้ดแล้ว (เช่น 0.3.0) อาจไม่มีอะไรเปลี่ยน → ข้าม commit
+          if git diff --cached --quiet; then
+            echo "เลขเวอร์ชันและ release notes ตรงกับในโค้ดแล้ว ไม่ต้อง commit"
+          else
+            git commit -m "v$VERSION"
+          fi
+          # ถ้ามีคนแก้ branch ระหว่าง build (หรือเป็นการรันซ้ำ) ให้ต่อท้ายของล่าสุดก่อน push
+          git pull --rebase --autostash origin "$GITHUB_REF_NAME"
+          git push origin "HEAD:${GITHUB_REF_NAME}"
+          echo "RELEASE_SHA=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
 
       - name: Create latest.json
         if: env.MODE == 'release'
@@ -189,9 +199,16 @@ jobs:
         run: |
           NOTES="release-notes/v${VERSION}.md"
           [ -s "$NOTES" ] || { echo "ClipLink v${VERSION}" > "$RUNNER_TEMP/notes.md"; NOTES="$RUNNER_TEMP/notes.md"; }
+          SHA="${RELEASE_SHA:-$(git rev-parse HEAD)}"
           TARGET_ARGS=()
-          [ "$RELEASE_REPO" = "$GITHUB_REPOSITORY" ] && TARGET_ARGS=(--target "$(git rev-parse HEAD)")
+          [ "$RELEASE_REPO" = "$GITHUB_REPOSITORY" ] && TARGET_ARGS=(--target "$SHA")
+          # repo เดียวกัน: gh สร้าง tag v$VERSION ที่ commit นี้ให้พร้อมกับ Release
           gh release create "v${VERSION}" dist/* \
             --repo "$RELEASE_REPO" "${TARGET_ARGS[@]}" \
             --title "ClipLink v${VERSION}" \
             --notes-file "$NOTES"
+          # ปล่อยไฟล์ไว้ที่ repo อื่น: ติด tag ใน repo โค้ดหลัง Release สำเร็จแล้วเท่านั้น
+          if [ "$RELEASE_REPO" != "$GITHUB_REPOSITORY" ] && ! git ls-remote --exit-code --tags origin "refs/tags/v${VERSION}" >/dev/null; then
+            git tag "v${VERSION}" "$SHA"
+            git push origin "v${VERSION}"
+          fi
