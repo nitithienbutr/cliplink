@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>NSLocalNetworkUsageDescription</key>
+  <string>ClipLink ใช้เครือข่ายภายในเพื่อค้นหาและส่ง clipboard ไปยังเครื่องที่จับคู่ไว้</string>
+  <key>NSBonjourServices</key>
+  <array>
+    <string>_cliplink._tcp</string>
+  </array>
+  <key>LSUIElement</key>
+  <true/>
+</dict>
+</plist>

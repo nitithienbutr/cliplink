@@ -1,0 +1,197 @@
+# Build และปล่อย ClipLink บน GitHub ทั้งหมด (ไม่ต้องติดตั้งอะไรบนเครื่องตัวเอง)
+#
+# วิธีใช้: แท็บ Actions → "Build & Release" → Run workflow
+#   โหมด build-only : build แล้วได้ไฟล์ .pkg/.dmg ไว้ดาวน์โหลดทดสอบ (ไม่ปล่อยให้ผู้ใช้)
+#   โหมด release    : ใส่เลขเวอร์ชันใหม่ (เช่น 0.3.1) → แก้เลขเวอร์ชันในโค้ด, สร้าง tag,
+#                     build, sign แล้วปล่อยขึ้น Releases ผู้ใช้จะได้รับอัปเดตอัตโนมัติ
+# หรือ push tag เอง (v0.3.1) ก็ได้ ต้องแก้เลขเวอร์ชันในโค้ดให้ตรงก่อน
+#
+# ต้องตั้งค่า (Settings → Secrets and variables → Actions)
+#   Variables : UPDATER_PUBKEY                      public key จาก installer/setup-updater.sh
+#   Secrets   : TAURI_SIGNING_PRIVATE_KEY           เนื้อหาไฟล์ ~/.tauri/cliplink.key
+#               TAURI_SIGNING_PRIVATE_KEY_PASSWORD  รหัสผ่านของกุญแจ
+# ไม่บังคับ
+#   RELEASE_REPO (variable) + RELEASE_TOKEN (secret)  โค้ดอยู่ใน private repo และปล่อยไฟล์ไว้ที่ public repo อื่น
+#   APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY, INSTALLER_SIGN_ID,
+#   APPLE_ID, APPLE_TEAM_ID, APPLE_PASSWORD  (sign/notarize ด้วย Apple Developer ID)
+name: Build & Release
+
+on:
+  push:
+    tags: ["v*.*.*"]
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "build-only = ทดสอบ / release = ปล่อยให้ผู้ใช้"
+        type: choice
+        options: [build-only, release]
+        default: build-only
+      version:
+        description: "เลขเวอร์ชันใหม่ (เฉพาะโหมด release เช่น 0.3.1)"
+        type: string
+        required: false
+      notes:
+        description: "สิ่งที่เปลี่ยน (แสดงในหน้าต่างอัปเดต) — เว้นว่างได้ถ้าเขียนไว้ใน release-notes/"
+        type: string
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: macos-latest
+    timeout-minutes: 60
+    env:
+      RELEASE_REPO: ${{ vars.RELEASE_REPO || github.repository }}
+      MODE: ${{ github.event_name == 'push' && 'release' || inputs.mode }}
+      HAS_APPLE_CERT: ${{ secrets.APPLE_CERTIFICATE != '' }}
+      UPDATER_PUBKEY: ${{ vars.UPDATER_PUBKEY }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set version
+        env:
+          INPUT_VERSION: ${{ inputs.version }}
+          INPUT_NOTES: ${{ inputs.notes }}
+        run: |
+          set -euo pipefail
+          CUR=$(python3 -c 'import json;print(json.load(open("src-tauri/tauri.conf.json"))["version"])')
+          if [ "$GITHUB_EVENT_NAME" = "push" ]; then
+            if [ "v$CUR" != "$GITHUB_REF_NAME" ]; then
+              echo "::error::tag $GITHUB_REF_NAME ไม่ตรงกับเวอร์ชันในโค้ด v$CUR"; exit 1
+            fi
+            V="$CUR"
+          elif [ "$MODE" = "release" ]; then
+            V="${INPUT_VERSION#v}"
+            if ! echo "$V" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+              echo "::error::โหมด release ต้องใส่เลขเวอร์ชัน เช่น 0.3.1"; exit 1
+            fi
+            if git rev-parse "v$V" >/dev/null 2>&1; then
+              echo "::error::มีเวอร์ชัน v$V อยู่แล้ว ใส่เลขที่ใหม่กว่า"; exit 1
+            fi
+            ./installer/bump-version.sh "$V" >/dev/null
+            if [ -n "$INPUT_NOTES" ]; then
+              # ช่องกรอกบรรทัดเดียว: ใช้ " | " คั่นหลายรายการ
+              echo "$INPUT_NOTES" | python3 -c 'import sys;print("\n".join("- "+x.strip().lstrip("- ") for x in sys.stdin.read().split("|") if x.strip()))' > "release-notes/v$V.md"
+            elif [ "$(tr -d ' \n-' < "release-notes/v$V.md")" = "" ]; then
+              echo "- ปรับปรุงและแก้ไขข้อบกพร่อง" > "release-notes/v$V.md"
+            fi
+          else
+            V="$CUR"
+          fi
+          echo "VERSION=$V" >> "$GITHUB_ENV"
+          echo "▶ เวอร์ชัน $V ($MODE)"
+
+      - name: Configure updater
+        run: |
+          set -euo pipefail
+          if [ -z "$UPDATER_PUBKEY" ]; then
+            if [ "$MODE" = "release" ]; then
+              echo "::error::ยังไม่ได้ตั้ง variable UPDATER_PUBKEY (ดู README หัวข้อ ตั้งค่า GitHub)"; exit 1
+            fi
+            echo "::warning::ไม่มี UPDATER_PUBKEY — build-only จะไม่มีระบบอัปเดต"
+            exit 0
+          fi
+          python3 - <<'PY'
+          import json, os
+          p = "src-tauri/tauri.conf.json"
+          c = json.load(open(p, encoding="utf-8"))
+          c.setdefault("plugins", {})["updater"] = {
+              "pubkey": os.environ["UPDATER_PUBKEY"].strip(),
+              "endpoints": [f"https://github.com/{os.environ['RELEASE_REPO']}/releases/latest/download/latest.json"],
+          }
+          json.dump(c, open(p, "w", encoding="utf-8"), ensure_ascii=False, indent=2)
+          print("endpoint:", c["plugins"]["updater"]["endpoints"][0])
+          PY
+
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-apple-darwin,x86_64-apple-darwin
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+          cache-bin: true
+
+      - name: Install Tauri CLI
+        run: cargo tauri --version 2>/dev/null || cargo install tauri-cli --version "^2" --locked
+
+      - name: Import Apple certificates (optional)
+        if: env.HAS_APPLE_CERT == 'true'
+        env:
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+        run: |
+          KC="$RUNNER_TEMP/build.keychain"; PW="$(uuidgen)"
+          echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          security create-keychain -p "$PW" "$KC"
+          security set-keychain-settings -lut 21600 "$KC"
+          security unlock-keychain -p "$PW" "$KC"
+          security import "$RUNNER_TEMP/cert.p12" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KC"
+          security set-key-partition-list -S apple-tool:,apple: -k "$PW" "$KC"
+          security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+
+      - name: Build installer + updater files
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          INSTALLER_SIGN_ID: ${{ secrets.INSTALLER_SIGN_ID }}
+          APPLE_ID: ${{ secrets.APPLE_ID }}
+          APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
+          APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
+        run: |
+          # secret ที่ไม่ได้ตั้งจะเป็นค่าว่าง — ลบทิ้งเพื่อไม่ให้ build พยายาม sign ด้วยค่าว่าง
+          for v in TAURI_SIGNING_PRIVATE_KEY APPLE_SIGNING_IDENTITY INSTALLER_SIGN_ID APPLE_ID APPLE_TEAM_ID APPLE_PASSWORD; do
+            [ -n "${!v}" ] || unset "$v"
+          done
+          if [ "$MODE" = "release" ] && [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
+            echo "::error::ยังไม่ได้ตั้ง secret TAURI_SIGNING_PRIVATE_KEY"; exit 1
+          fi
+          ./installer/make-installer.sh universal
+
+      - name: Upload test build
+        if: env.MODE == 'build-only'
+        uses: actions/upload-artifact@v4
+        with:
+          name: ClipLink-${{ env.VERSION }}-test
+          path: dist/*
+          retention-days: 14
+
+      - name: Commit version and tag
+        if: env.MODE == 'release' && github.event_name == 'workflow_dispatch'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -- src-tauri/tauri.conf.json || true
+          ./installer/bump-version.sh "$VERSION" >/dev/null
+          git add src-tauri/tauri.conf.json src-tauri/Cargo.toml "release-notes/v$VERSION.md"
+          git add src-tauri/Cargo.lock 2>/dev/null || true
+          git commit -m "v$VERSION"
+          git tag "v$VERSION"
+          git push origin "HEAD:${GITHUB_REF_NAME}" "v$VERSION"
+
+      - name: Create latest.json
+        if: env.MODE == 'release'
+        run: BASE_URL="https://github.com/${RELEASE_REPO}/releases/download/v${VERSION}" ./installer/make-latest-json.sh
+
+      - name: Publish GitHub Release
+        if: env.MODE == 'release'
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_TOKEN || secrets.GITHUB_TOKEN }}
+        run: |
+          NOTES="release-notes/v${VERSION}.md"
+          [ -s "$NOTES" ] || { echo "ClipLink v${VERSION}" > "$RUNNER_TEMP/notes.md"; NOTES="$RUNNER_TEMP/notes.md"; }
+          TARGET_ARGS=()
+          [ "$RELEASE_REPO" = "$GITHUB_REPOSITORY" ] && TARGET_ARGS=(--target "$(git rev-parse HEAD)")
+          gh release create "v${VERSION}" dist/* \
+            --repo "$RELEASE_REPO" "${TARGET_ARGS[@]}" \
+            --title "ClipLink v${VERSION}" \
+            --notes-file "$NOTES"

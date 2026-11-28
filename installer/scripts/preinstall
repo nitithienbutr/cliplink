@@ -1,0 +1,5 @@
+#!/bin/sh
+# ปิด ClipLink ที่เปิดอยู่ก่อน เพื่อให้อัปเดตทับได้
+/usr/bin/pkill -f "/Applications/ClipLink.app/Contents/MacOS/" 2>/dev/null || true
+sleep 1
+exit 0

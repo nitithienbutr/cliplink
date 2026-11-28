@@ -1,0 +1,20 @@
+#!/bin/sh
+# หลังติดตั้งเสร็จ: เปิด ClipLink ให้ผู้ใช้ที่ล็อกอินอยู่ แอปจะแสดงตัวช่วยตั้งค่าครั้งแรก
+APP="/Applications/ClipLink.app"
+/usr/bin/xattr -dr com.apple.quarantine "$APP" 2>/dev/null || true
+
+USER_NAME="$(/usr/bin/stat -f %Su /dev/console)"
+# ให้ผู้ใช้เป็นเจ้าของแอป (แบบเดียวกับการลากติดตั้งจาก .dmg)
+# ระบบอัปเดตในแอปจะได้เขียนทับเวอร์ชันใหม่ได้โดยไม่ต้องถามรหัสผ่านผู้ดูแล
+if [ -n "$USER_NAME" ] && [ "$USER_NAME" != "root" ] && [ "$USER_NAME" != "loginwindow" ]; then
+  /usr/sbin/chown -R "$USER_NAME":admin "$APP" 2>/dev/null || true
+fi
+
+# ติดตั้งผ่าน command line (เช่น MDM หรือคำสั่ง installer) → ไม่เปิดแอป
+[ "${COMMAND_LINE_INSTALL:-0}" = "1" ] && exit 0
+
+if [ -n "$USER_NAME" ] && [ "$USER_NAME" != "root" ] && [ "$USER_NAME" != "loginwindow" ]; then
+  USER_ID="$(/usr/bin/id -u "$USER_NAME")"
+  /bin/launchctl asuser "$USER_ID" /usr/bin/sudo -u "$USER_NAME" /usr/bin/open -a "$APP" || true
+fi
+exit 0

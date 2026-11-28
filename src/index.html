@@ -1,0 +1,304 @@
+<!doctype html>
+<html lang="th">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ClipLink</title>
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <div class="logo" aria-hidden="true">⇄</div>
+      <div>
+        <h1>ClipLink</h1>
+        <p class="sub">ส่ง clipboard ระหว่างเครื่องใน LAN แบบเข้ารหัส</p>
+      </div>
+    </div>
+    <label class="switch big" title="เปิด/ปิด ClipLink ทั้งหมด">
+      <input type="checkbox" id="master" />
+      <span class="slider"></span>
+      <span class="switch-label" id="master-label">เปิดใช้งาน</span>
+    </label>
+  </header>
+
+  <div id="banners"></div>
+
+  <main>
+    <section class="card me">
+      <div class="me-row">
+        <div>
+          <div class="label">เครื่องนี้</div>
+          <div class="me-name" id="me-name">—</div>
+        </div>
+        <div class="me-meta">
+          <div><span class="label">IP</span> <code id="me-addr">—</code></div>
+          <div><span class="label">รหัสเครื่อง</span> <code id="me-id">—</code></div>
+          <div><span class="label">ปุ่มลัดส่ง</span> <kbd id="me-hotkey">—</kbd> <span id="me-hotkey-st"></span></div>
+        </div>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="card-head">
+        <h2>อุปกรณ์ที่จับคู่ไว้</h2>
+        <div class="actions">
+          <button class="btn ghost" id="btn-send-all" title="ส่ง clipboard ตอนนี้ไปยังทุกเครื่องที่เปิดอยู่">ส่ง clipboard ตอนนี้</button>
+          <button class="btn primary" id="btn-add">+ เพิ่มเครื่อง</button>
+        </div>
+      </div>
+      <div id="peers"></div>
+    </section>
+
+    <section class="card">
+      <details id="settings-box">
+        <summary><h2>การตั้งค่า</h2></summary>
+        <form id="settings" autocomplete="off">
+          <div class="grid">
+            <label>ชื่อเครื่องนี้
+              <input type="text" name="device_name" maxlength="60" required />
+            </label>
+            <label>ปุ่มลัดสำหรับส่ง
+              <div class="hotkey-row">
+                <input type="text" name="hotkey" readonly />
+                <button type="button" class="btn ghost" id="btn-record">ตั้งปุ่มใหม่</button>
+              </div>
+            </label>
+          </div>
+
+          <fieldset>
+            <legend>วิธีส่ง</legend>
+            <label class="radio"><input type="radio" name="mode" value="hotkey" /> ส่งเมื่อกดปุ่มลัดเท่านั้น <span class="hint">(แนะนำสำหรับรหัสผ่าน)</span></label>
+            <label class="radio"><input type="radio" name="mode" value="auto" /> ส่งอัตโนมัติทุกครั้งที่ copy <span class="hint">(ปุ่มลัดยังใช้ได้)</span></label>
+            <label class="check indent"><input type="checkbox" name="skip_concealed" /> โหมดอัตโนมัติ: ไม่ส่งข้อความที่ copy จาก password manager</label>
+          </fieldset>
+
+          <fieldset>
+            <legend>ความปลอดภัยของข้อความที่ได้รับ</legend>
+            <label class="check"><input type="checkbox" name="conceal" /> ทำเครื่องหมายว่าเป็นข้อมูลลับ (clipboard manager จะไม่บันทึกไว้ในประวัติ)</label>
+            <label class="inline">ล้าง clipboard อัตโนมัติหลัง
+              <input type="number" name="clear_after_secs" min="0" max="3600" step="5" /> วินาที <span class="hint">(0 = ไม่ล้าง)</span>
+            </label>
+          </fieldset>
+
+          <fieldset>
+            <legend>เครือข่าย</legend>
+            <label class="inline">พอร์ต
+              <input type="number" name="port" min="1024" max="65535" /> <span class="hint">(เปลี่ยนแล้วต้องเปิดแอปใหม่ และต้องแก้พอร์ตในเครื่องที่จับคู่ไว้ด้วย)</span>
+            </label>
+            <p class="hint" id="key-storage"></p>
+          </fieldset>
+
+          <fieldset>
+            <legend>อัปเดต</legend>
+            <div class="inline"><span>เวอร์ชันปัจจุบัน <b id="cur-version"></b></span>
+              <button type="button" class="btn ghost small" id="btn-check-update">ตรวจหาอัปเดตตอนนี้</button></div>
+            <p class="hint" id="update-status"></p>
+            <label class="check"><input type="checkbox" name="auto_update" /> ดาวน์โหลดเวอร์ชันใหม่ไว้เบื้องหลังอัตโนมัติ <span class="hint">(ติดตั้งเมื่อคุณกด “อัปเดตและเปิดใหม่” หรือตอนออกจากแอป)</span></label>
+          </fieldset>
+
+          <fieldset>
+            <legend>ทั่วไป</legend>
+            <label class="check"><input type="checkbox" id="autostart" /> เปิด ClipLink อัตโนมัติเมื่อเข้าสู่ระบบ</label>
+            <div class="inline"><button type="button" class="btn ghost small" id="btn-wizard">เปิดตัวช่วยตั้งค่าอีกครั้ง</button></div>
+          </fieldset>
+
+          <div class="form-foot">
+            <button type="submit" class="btn primary">บันทึกการตั้งค่า</button>
+          </div>
+        </form>
+      </details>
+    </section>
+
+    <section class="card">
+      <h2>กิจกรรมล่าสุด</h2>
+      <p class="hint">บันทึกเฉพาะว่าส่ง/รับเมื่อไร ไม่เก็บเนื้อหาข้อความ</p>
+      <ul id="activity" class="activity"></ul>
+    </section>
+  </main>
+
+
+  <!-- ตัวช่วยตั้งค่าครั้งแรก -->
+  <div class="wizard" id="wizard" hidden>
+    <div class="wz-card">
+      <div class="wz-side">
+        <div class="logo big" aria-hidden="true">⇄</div>
+        <ol class="wz-steps" id="wz-steps"></ol>
+      </div>
+      <div class="wz-main">
+        <section class="wz-page" data-title="ยินดีต้อนรับ">
+          <h2 class="wz-h">ยินดีต้อนรับสู่ ClipLink</h2>
+          <p>ClipLink ช่วยให้ copy ที่เครื่องหนึ่ง แล้วไปกดวางที่อีกเครื่องบนโต๊ะเดียวกันได้ทันที</p>
+          <ul class="wz-bullets">
+            <li><b>ส่งตรงถึงกัน</b> ผ่าน Wi‑Fi หรือสาย LAN ไม่ผ่าน cloud หรือแอปตัวกลาง</li>
+            <li><b>เข้ารหัสทุกข้อความ</b> และรับเฉพาะเครื่องที่คุณจับคู่ไว้เท่านั้น</li>
+            <li><b>เหมาะกับรหัสผ่าน</b> ไม่บันทึกในประวัติ clipboard และล้างทิ้งให้อัตโนมัติ</li>
+          </ul>
+          <p class="hint">ตัวช่วยนี้ใช้เวลาประมาณ 1 นาที ทำทีละขั้นตอนได้เลย</p>
+        </section>
+
+        <section class="wz-page" data-title="ชื่อเครื่อง">
+          <h2 class="wz-h">ตั้งชื่อเครื่องนี้</h2>
+          <p>ชื่อนี้จะแสดงบนเครื่องอื่นตอนจับคู่และตอนส่งข้อความ</p>
+          <input type="text" id="wz-name" maxlength="60" />
+          <p class="hint">เช่น “MacBook ของต้น” หรือ “Mac mini โต๊ะข้าง”</p>
+        </section>
+
+        <section class="wz-page" data-title="วิธีส่ง">
+          <h2 class="wz-h">เลือกวิธีส่ง clipboard</h2>
+          <label class="choice"><input type="radio" name="wz-mode" value="hotkey" />
+            <span><b>ส่งเมื่อกดปุ่มลัด</b> <span class="tag">แนะนำ</span><br />
+            <span class="hint">copy ตามปกติ (⌘C) แล้วกดปุ่มลัดเมื่อต้องการส่ง ควบคุมได้ว่าอะไรถูกส่งออกไป</span></span></label>
+          <label class="choice"><input type="radio" name="wz-mode" value="auto" />
+            <span><b>ส่งอัตโนมัติทุกครั้งที่ copy</b><br />
+            <span class="hint">สะดวกที่สุด แต่ทุกอย่างที่ copy จะไปอีกเครื่องด้วย (ยกเว้นที่ copy จาก password manager)</span></span></label>
+          <div class="label" style="margin-top:14px">ปุ่มลัดสำหรับส่ง</div>
+          <div class="hotkey-row">
+            <input type="text" id="wz-hotkey" readonly />
+            <button type="button" class="btn ghost" id="wz-record">ตั้งปุ่มใหม่</button>
+          </div>
+        </section>
+
+        <section class="wz-page" data-title="ความปลอดภัย">
+          <h2 class="wz-h">ข้อความที่ได้รับจากเครื่องอื่น</h2>
+          <label class="check"><input type="checkbox" id="wz-conceal" /> ไม่ให้ clipboard manager บันทึกไว้ในประวัติ</label>
+          <label class="inline">ล้าง clipboard อัตโนมัติหลัง
+            <select id="wz-clear">
+              <option value="0">ไม่ล้าง</option>
+              <option value="30">30 วินาที</option>
+              <option value="60">1 นาที</option>
+              <option value="120">2 นาที</option>
+              <option value="300">5 นาที</option>
+            </select></label>
+          <p class="hint">ถ้าส่งรหัสผ่านบ่อย แนะนำให้เปิดทั้งสองข้อ</p>
+        </section>
+
+        <section class="wz-page" data-title="สิทธิ์ของระบบ">
+          <h2 class="wz-h">อนุญาตสิทธิ์ที่ macOS ถาม</h2>
+          <p>macOS จะแสดงหน้าต่างขออนุญาต ให้กด <b>Allow / อนุญาต</b> ทุกข้อ</p>
+          <div class="perm">
+            <div><b>Local Network</b><div class="hint">จำเป็นสำหรับค้นหาและเชื่อมต่อกับเครื่องอื่น ถ้าเผลอกดปฏิเสธ เปิดได้ที่ System Settings</div></div>
+            <button class="btn small" data-settings="localnetwork">เปิดการตั้งค่า</button>
+          </div>
+          <div class="perm">
+            <div><b>Firewall</b><div class="hint">ให้เครื่องอื่นส่งข้อความเข้ามาได้ (ถ้าเปิด Firewall ไว้)</div></div>
+            <button class="btn small" data-settings="firewall">เปิดการตั้งค่า</button>
+          </div>
+          <div class="perm">
+            <div><b>Keychain</b><div class="hint">เก็บกุญแจเข้ารหัสของเครื่อง ถ้าถาม ให้กด “Always Allow”</div></div>
+          </div>
+          <div class="perm">
+            <div><b>Paste from Other Apps</b><div class="hint">macOS รุ่นใหม่อาจถามตอนกดส่งครั้งแรก ให้เลือก Allow</div></div>
+            <button class="btn small" data-settings="privacy">เปิดการตั้งค่า</button>
+          </div>
+        </section>
+
+        <section class="wz-page" data-title="เปิดอัตโนมัติ">
+          <h2 class="wz-h">เปิด ClipLink ทุกครั้งที่เปิดเครื่อง</h2>
+          <label class="choice"><input type="checkbox" id="wz-autostart" />
+            <span><b>เปิด ClipLink อัตโนมัติเมื่อเข้าสู่ระบบ</b><br />
+            <span class="hint">แอปจะอยู่ใน menu bar ด้านบนขวา โดยไม่เปิดหน้าต่างขึ้นมา</span></span></label>
+          <p class="hint">เปลี่ยนภายหลังได้ในหน้าการตั้งค่า</p>
+        </section>
+
+        <section class="wz-page" data-title="จับคู่เครื่อง">
+          <h2 class="wz-h">จับคู่กับเครื่องอื่น</h2>
+          <p>เปิด ClipLink บนอีกเครื่องไว้ แล้วเลือกจากรายการด้านล่าง หรือข้ามไปทำทีหลังก็ได้</p>
+          <div class="label">จับคู่แล้ว</div>
+          <ul id="wz-paired" class="discovered"></ul>
+          <div class="label">พบในเครือข่าย</div>
+          <ul id="wz-discovered" class="discovered"></ul>
+          <form id="wz-manual" class="manual" autocomplete="off">
+            <div class="row">
+              <input type="text" name="host" placeholder="หรือใส่ IP เช่น 192.168.1.25" required />
+              <input type="number" name="port" value="47800" min="1" max="65535" required />
+              <button class="btn" type="submit">จับคู่</button>
+            </div>
+          </form>
+          <p class="hint">IP ของเครื่องนี้: <code id="wz-myip"></code></p>
+        </section>
+
+        <section class="wz-page" data-title="เสร็จสิ้น">
+          <h2 class="wz-h">พร้อมใช้งานแล้ว 🎉</h2>
+          <ol class="wz-howto">
+            <li>copy ข้อความตามปกติด้วย <kbd>⌘C</kbd></li>
+            <li>กด <kbd id="wz-hk-done"></kbd> เพื่อส่ง</li>
+            <li>ไปที่อีกเครื่องแล้วกด <kbd>⌘V</kbd></li>
+          </ol>
+          <p class="hint">ClipLink อยู่ที่ไอคอนใน menu bar ด้านบนขวา ใช้เปิด/ปิดแต่ละเครื่อง และส่งไปยังเครื่องที่เลือกได้ ปิดหน้าต่างนี้ได้เลย แอปยังทำงานต่อ</p>
+        </section>
+
+        <div class="wz-foot">
+          <button class="btn ghost" id="wz-back">ย้อนกลับ</button>
+          <span class="wz-count" id="wz-count"></span>
+          <button class="btn primary" id="wz-next">ถัดไป</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- เพิ่มเครื่อง -->
+  <div class="modal" id="modal-add" hidden>
+    <div class="dialog">
+      <h3>เพิ่มเครื่อง</h3>
+      <p class="hint">เปิด ClipLink บนอีกเครื่องไว้ก่อน แล้วเลือกจากรายการ หรือพิมพ์ IP เอง</p>
+      <div class="label">พบในเครือข่าย</div>
+      <ul id="discovered" class="discovered"></ul>
+      <form id="manual" class="manual" autocomplete="off">
+        <div class="label">หรือใส่ IP เอง</div>
+        <div class="row">
+          <input type="text" name="host" placeholder="เช่น 192.168.1.25" required />
+          <input type="number" name="port" value="47800" min="1" max="65535" required />
+          <button class="btn primary" type="submit">จับคู่</button>
+        </div>
+      </form>
+      <div class="dialog-foot">
+        <button class="btn ghost" data-close>ปิด</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- กำลังเชื่อมต่อ / ยืนยันรหัส -->
+  <div class="modal" id="modal-pair" hidden>
+    <div class="dialog center">
+      <h3 id="pair-title">กำลังเชื่อมต่อ…</h3>
+      <p id="pair-text" class="hint"></p>
+      <div id="pair-code" class="code"></div>
+      <div class="dialog-foot" id="pair-buttons">
+        <button class="btn ghost" id="pair-no">ยกเลิก</button>
+        <button class="btn primary" id="pair-yes">รหัสตรงกัน — ยืนยัน</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- เปลี่ยนชื่อ / ยืนยันลบ -->
+  <div class="modal" id="modal-edit" hidden>
+    <div class="dialog">
+      <h3 id="edit-title"></h3>
+      <p id="edit-text" class="hint"></p>
+      <input type="text" id="edit-input" maxlength="60" />
+      <div class="dialog-foot">
+        <button class="btn ghost" data-close>ยกเลิก</button>
+        <button class="btn primary" id="edit-ok">ตกลง</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- รายละเอียดเวอร์ชันใหม่ -->
+  <div class="modal" id="modal-update" hidden>
+    <div class="dialog">
+      <h3 id="upd-title"></h3>
+      <p class="hint" id="upd-sub"></p>
+      <div id="upd-notes" class="notes"></div>
+      <div class="dialog-foot">
+        <button class="btn ghost" data-close>ภายหลัง</button>
+        <button class="btn primary" id="upd-action"></button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast" hidden></div>
+
+  <script src="main.js"></script>
+</body>
+</html>
