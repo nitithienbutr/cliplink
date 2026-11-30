@@ -12,8 +12,11 @@
 #               TAURI_SIGNING_PRIVATE_KEY_PASSWORD  รหัสผ่านของกุญแจ
 # ไม่บังคับ
 #   RELEASE_REPO (variable) + RELEASE_TOKEN (secret)  โค้ดอยู่ใน private repo และปล่อยไฟล์ไว้ที่ public repo อื่น
-#   APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY, INSTALLER_SIGN_ID,
-#   APPLE_ID, APPLE_TEAM_ID, APPLE_PASSWORD  (sign/notarize ด้วย Apple Developer ID)
+#   APPLE_CERTIFICATE, APPLE_CERTIFICATE_PASSWORD, APPLE_SIGNING_IDENTITY
+#       ใบรับรองสำหรับ sign แอป — ใบรับรอง self-signed จาก installer/make-signing-cert.sh ก็ได้
+#       (ลายเซ็นคงที่ทุก build ผู้ใช้จึงไม่ถูกถามรหัสผ่าน Keychain ใหม่ทุกครั้งที่อัปเดต)
+#       ถ้าไม่ตั้ง จะ sign แบบ ad-hoc
+#   INSTALLER_SIGN_ID, APPLE_ID, APPLE_TEAM_ID, APPLE_PASSWORD  (sign .pkg/notarize — ต้องใช้ Apple Developer ID)
 name: Build & Release
 
 on:
@@ -134,9 +137,12 @@ jobs:
           security create-keychain -p "$PW" "$KC"
           security set-keychain-settings -lut 21600 "$KC"
           security unlock-keychain -p "$PW" "$KC"
-          security import "$RUNNER_TEMP/cert.p12" -P "$APPLE_CERTIFICATE_PASSWORD" -A -t cert -f pkcs12 -k "$KC"
-          security set-key-partition-list -S apple-tool:,apple: -k "$PW" "$KC"
+          security import "$RUNNER_TEMP/cert.p12" -P "$APPLE_CERTIFICATE_PASSWORD" -f pkcs12 -k "$KC" -T /usr/bin/codesign
+          rm -f "$RUNNER_TEMP/cert.p12"
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$PW" "$KC" >/dev/null
+          # codesign หาใบรับรองจาก keychain ใน search list (ใบรับรอง self-signed ก็ใช้ได้ แม้จะขึ้น not trusted)
           security list-keychains -d user -s "$KC" $(security list-keychains -d user | tr -d '"')
+          security find-identity -p codesigning "$KC"
 
       - name: Build installer + updater files
         env:
@@ -155,6 +161,14 @@ jobs:
           if [ "$MODE" = "release" ] && [ -z "${TAURI_SIGNING_PRIVATE_KEY:-}" ]; then
             echo "::error::ยังไม่ได้ตั้ง secret TAURI_SIGNING_PRIVATE_KEY"; exit 1
           fi
+          if [ -n "${APPLE_SIGNING_IDENTITY:-}" ] && [ "$HAS_APPLE_CERT" != "true" ]; then
+            echo "::error::ตั้ง APPLE_SIGNING_IDENTITY แล้วแต่ไม่มี APPLE_CERTIFICATE (รัน installer/make-signing-cert.sh)"; exit 1
+          fi
+          if [ -z "${APPLE_SIGNING_IDENTITY:-}" ]; then
+            echo "::warning::ไม่มีใบรับรอง — sign แบบ ad-hoc ผู้ใช้จะถูกถามรหัสผ่าน Keychain ทุกครั้งที่อัปเดต (รัน installer/make-signing-cert.sh)"
+          fi
+          # รหัส build ที่แสดงคู่กับเลขเวอร์ชันในแอป (ดู src-tauri/build.rs)
+          export CLIPLINK_BUILD="build ${GITHUB_RUN_NUMBER} · ${GITHUB_SHA:0:7}"
           ./installer/make-installer.sh universal
 
       - name: Upload test build

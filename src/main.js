@@ -57,6 +57,8 @@ async function refresh() {
 
 function render() {
   const s = state;
+  $("#app-version").textContent = "v" + s.version;
+  $("#app-version").title = `เวอร์ชันที่ใช้อยู่ v${s.version} (${s.build})`;
   $("#master").checked = s.settings.master;
   $("#master-label").textContent = s.settings.master ? "เปิดใช้งาน" : "ปิดอยู่";
   $("#me-name").textContent = s.me.name;
@@ -158,7 +160,7 @@ const UPDATE_TEXT = {
 
 function renderUpdateSettings() {
   const u = state.update;
-  $("#cur-version").textContent = "v" + u.current;
+  $("#cur-version").textContent = `v${u.current} (${state.build})`;
   let t = UPDATE_TEXT[u.status] ?? "";
   if (u.version && ["available", "ready", "downloading"].includes(u.status)) t += ` (v${u.version})`;
   if (u.status === "error" && u.error) t += `: ${u.error}`;

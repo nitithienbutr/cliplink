@@ -53,6 +53,12 @@ fi
 APP="$BUNDLE/macos/ClipLink.app"
 [[ -d "$APP" ]] || { echo "ไม่พบ $APP — build ไม่สำเร็จ"; exit 1; }
 
+# ตรวจลายเซ็นของแอป (ad-hoc หรือใบรับรองที่ตั้งไว้ใน APPLE_SIGNING_IDENTITY)
+codesign --verify --deep --strict "$APP"
+echo "▶ ลายเซ็นของแอป:"
+codesign -dvv "$APP" 2>&1 | grep -E '^(Authority|Signature|TeamIdentifier)=' | sed 's/^/   /' || true
+codesign -d -r- "$APP" 2>&1 | sed -n 's/^designated => /   designated: /p' || true
+
 OUT="$ROOT/dist"
 WORK="$(mktemp -d)"
 trap 'rm -rf "$WORK"' EXIT

@@ -8,6 +8,8 @@
 
 - **อัปเดตอัตโนมัติ** (Tauri Updater): แจ้งเมื่อมีเวอร์ชันใหม่ ดาวน์โหลดไว้เบื้องหลัง กด “อัปเดตและเปิดใหม่” ครั้งเดียว
 - แสดงเวอร์ชันของเครื่องที่จับคู่ไว้ และเตือนเมื่อเครื่องไหนใช้รุ่นเก่า
+- ดูเวอร์ชันที่ใช้อยู่ได้ที่หัวหน้าต่าง (ชี้เมาส์เพื่อดูรหัส build) บรรทัดแรกของเมนูใน menu bar และหน้าการตั้งค่า
+  รหัส build เช่น `build 12 · a1b2c3d` ใช้แยก build ทดสอบที่เลขเวอร์ชันเดียวกันออกจากกัน
 - **ตัวติดตั้ง .pkg** แบบกดถัดไปทีละหน้า และ **.dmg** แบบลากวาง
 - **ตัวช่วยตั้งค่าครั้งแรก** และตัวเลือก **เปิดอัตโนมัติตอน login** (เปิดแบบเงียบ ๆ ใน menu bar)
 
@@ -62,6 +64,21 @@ cd cliplink
 ตัวติดตั้งที่ไม่ได้ sign ด้วย Apple Developer ID จะขึ้นคำเตือนตอนเปิดครั้งแรกบนเครื่องอื่น
 ให้ **คลิกขวาที่ไฟล์ .pkg → Open → Open** (บน macOS 15 ขึ้นไป อาจต้องไปกด *Open Anyway* ที่
 System Settings → Privacy & Security) ทำครั้งเดียวต่อไฟล์ ตัวแอปที่ติดตั้งผ่าน .pkg จะไม่โดนเตือนซ้ำ
+
+### ใบรับรองสำหรับ sign แอป (self-signed — ทำครั้งเดียว)
+
+ถ้า sign แบบ ad-hoc (ค่าเริ่มต้น) ลายเซ็นของแอปจะเปลี่ยนทุกครั้งที่ build ทำให้ macOS ถาม
+*“ClipLink wants to use your confidential information stored in "com.cliplink.app"”* ใหม่ทุกครั้งที่อัปเดต
+แก้ได้ด้วยใบรับรอง self-signed ที่ใช้ sign ทุก build (ฟรี) ผู้ใช้จะถูกถามแค่ครั้งแรกครั้งเดียว
+
+```bash
+./installer/make-signing-cert.sh
+```
+
+สคริปต์จะสร้าง `~/.tauri/cliplink-codesign.p12` กับไฟล์รหัสผ่าน และตั้ง GitHub Secrets
+`APPLE_CERTIFICATE`, `APPLE_CERTIFICATE_PASSWORD`, `APPLE_SIGNING_IDENTITY` ให้ (ถ้ามี `gh`)
+**สำรองทั้งสองไฟล์ไว้ใน password manager** ถ้าใบรับรองหายหรือเปลี่ยน ผู้ใช้ทุกคนจะถูกถามรหัสผ่าน Keychain อีกหนึ่งครั้ง
+ใบรับรองแบบนี้ไม่ได้ช่วยเรื่องคำเตือนของ Gatekeeper ตอนติดตั้ง
 
 ถ้าต้องการให้ดับเบิลคลิกติดตั้งได้เลยโดยไม่มีคำเตือน ต้องสมัคร Apple Developer Program (99 USD/ปี)
 แล้วตั้งตัวแปร `APPLE_SIGNING_IDENTITY`, `INSTALLER_SIGN_ID`, `APPLE_ID`, `APPLE_TEAM_ID`, `APPLE_PASSWORD`
@@ -166,6 +183,7 @@ installer/
   scripts/              preinstall (ปิดแอปเก่า) / postinstall (เปิดแอปให้หลังติดตั้ง)
   uninstall.command     ตัวถอนการติดตั้ง
   setup-updater.sh      สร้างกุญแจอัปเดต แล้วพาไปใส่ใน GitHub
+  make-signing-cert.sh  สร้างใบรับรอง self-signed สำหรับ sign แอป แล้วตั้ง GitHub Secrets
   bump-version.sh       เปลี่ยนเลขเวอร์ชัน
   make-latest-json.sh   สร้าง latest.json (กรณีปล่อยเองไม่ใช้ GitHub Actions)
 release-notes/          สิ่งที่เปลี่ยนในแต่ละเวอร์ชัน (แสดงในหน้าต่างอัปเดต)

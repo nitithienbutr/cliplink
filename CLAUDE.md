@@ -46,6 +46,9 @@ ClipLink คือแอป menu bar บน macOS (Tauri v2 + Rust + HTML/JS ล
 
 - ห้ามสร้าง แก้ แสดง หรือ commit กุญแจอัปเดต (`~/.tauri/cliplink.key`) และห้ามรัน
   `installer/setup-updater.sh` เพื่อสร้างกุญแจใหม่ ถ้ากุญแจเปลี่ยน เครื่องที่ติดตั้งไปแล้วจะอัปเดตไม่ได้อีก
+- ห้ามสร้าง แก้ แสดง หรือ commit ใบรับรองสำหรับ sign แอป (`~/.tauri/cliplink-codesign.p12` และไฟล์ `.password`)
+  และห้ามรัน `installer/make-signing-cert.sh` แทนผู้ใช้ ถ้าใบรับรองเปลี่ยน ผู้ใช้ทุกคนจะถูกถามรหัสผ่าน Keychain อีกครั้ง
+- ห้ามแก้ keychain search list ของผู้ใช้ (`security list-keychains -s`) ระหว่างทดสอบบนเครื่อง
 - ห้ามแก้ค่า `plugins.updater` ใน `src-tauri/tauri.conf.json` เพราะ workflow ใส่ pubkey/endpoint ให้ตอน build
   (ค่าในไฟล์เป็น placeholder โดยตั้งใจ)
 - ห้ามเปลี่ยน `identifier` (`com.cliplink.app`) เพราะจะทำให้การตั้งค่า Keychain และการอัปเดตของผู้ใช้เดิมหาย

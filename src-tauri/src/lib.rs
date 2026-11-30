@@ -35,6 +35,8 @@ const SERVICE_TYPE: &str = "_cliplink._tcp.local.";
 const PAIR_WAIT: Duration = Duration::from_secs(120);
 const PING_EVERY: Duration = Duration::from_secs(4);
 const AUTO_POLL: Duration = Duration::from_millis(400);
+/// รหัส build (ตั้งใน build.rs) แสดงคู่กับเลขเวอร์ชันเพื่อแยก build ทดสอบออกจากกัน
+const BUILD: &str = env!("CLIPLINK_BUILD");
 
 // ───────────────────────────── state ─────────────────────────────
 
@@ -710,6 +712,14 @@ fn build_menu(h: &AppHandle) -> tauri::Result<Menu<tauri::Wry>> {
         app.with(|i| (i.store.settings.master, i.store.peers.clone(), i.status.clone()));
 
     let menu = Menu::new(h)?;
+    menu.append(&MenuItem::with_id(
+        h,
+        "version",
+        format!("ClipLink v{} ({BUILD})", app.version),
+        false,
+        None::<&str>,
+    )?)?;
+    menu.append(&PredefinedMenuItem::separator(h)?)?;
     menu.append(&CheckMenuItem::with_id(h, "master", "เปิดใช้งาน ClipLink", true, master, None::<&str>)?)?;
     menu.append(&PredefinedMenuItem::separator(h)?)?;
     if peers.is_empty() {
@@ -845,6 +855,7 @@ struct PeerView {
 struct UiState {
     me: Me,
     version: String,
+    build: &'static str,
     update: update::UpdView,
     autostart: bool,
     hotkey_ok: bool,
@@ -874,6 +885,7 @@ fn get_state(h: AppHandle, app: State<'_, Shared>) -> UiState {
         discovered.sort_by(|a, b| a.name.cmp(&b.name));
         UiState {
             version: app.version.clone(),
+            build: BUILD,
             update: upd,
             autostart,
             hotkey_ok,
@@ -1120,10 +1132,14 @@ pub fn run() {
             #[cfg(target_os = "macos")]
             app.set_activation_policy(tauri::ActivationPolicy::Accessory);
 
+            if let Some(w) = app.get_webview_window("main") {
+                let _ = w.set_title(&format!("ClipLink v{}", shared.version));
+            }
+
             TrayIconBuilder::with_id("main")
                 .icon(tauri::image::Image::from_bytes(include_bytes!("../icons/tray.png"))?)
                 .icon_as_template(true)
-                .tooltip("ClipLink")
+                .tooltip(format!("ClipLink v{}", shared.version))
                 .menu(&build_menu(&h)?)
                 .show_menu_on_left_click(true)
                 .on_menu_event(|h, ev| on_menu(h, ev.id().as_ref()))
