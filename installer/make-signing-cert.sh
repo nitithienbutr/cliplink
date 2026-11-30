@@ -61,7 +61,7 @@ PW="$("$OPENSSL" rand -base64 24)"
 (umask 077
  "$OPENSSL" pkcs12 -export -inkey "$WORK/key.pem" -in "$WORK/cert.pem" \
    -name "$NAME" -out "$P12" -passout "pass:$PW"
- printf '%s\n' "$PW" > "$PWFILE")
+ printf '%s' "$PW" > "$PWFILE")   # ไม่มีขึ้นบรรทัดใหม่ท้ายไฟล์ จะได้ copy ไปวางเป็น secret ได้ตรง ๆ
 
 echo "▶ กำลังตรวจว่า macOS อ่านใบรับรองนี้ได้ (ใน keychain ชั่วคราว ไม่แตะ keychain ของคุณ)…"
 KC_PW="$(uuidgen)"

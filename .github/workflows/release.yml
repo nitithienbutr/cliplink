@@ -133,11 +133,14 @@ jobs:
           APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
         run: |
           KC="$RUNNER_TEMP/build.keychain"; PW="$(uuidgen)"
-          echo "$APPLE_CERTIFICATE" | base64 --decode > "$RUNNER_TEMP/cert.p12"
+          set -euo pipefail
+          # ค่าที่วางในหน้าเว็บมักมีขึ้นบรรทัดใหม่ติดท้ายมา ตัดทิ้งก่อนใช้
+          CERT_PW="$(printf '%s' "$APPLE_CERTIFICATE_PASSWORD" | tr -d '\r\n')"
+          printf '%s' "$APPLE_CERTIFICATE" | tr -d ' \r\n' | base64 --decode > "$RUNNER_TEMP/cert.p12"
           security create-keychain -p "$PW" "$KC"
           security set-keychain-settings -lut 21600 "$KC"
           security unlock-keychain -p "$PW" "$KC"
-          security import "$RUNNER_TEMP/cert.p12" -P "$APPLE_CERTIFICATE_PASSWORD" -f pkcs12 -k "$KC" -T /usr/bin/codesign
+          security import "$RUNNER_TEMP/cert.p12" -P "$CERT_PW" -f pkcs12 -k "$KC" -T /usr/bin/codesign
           rm -f "$RUNNER_TEMP/cert.p12"
           security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$PW" "$KC" >/dev/null
           # codesign หาใบรับรองจาก keychain ใน search list (ใบรับรอง self-signed ก็ใช้ได้ แม้จะขึ้น not trusted)
@@ -154,6 +157,8 @@ jobs:
           APPLE_TEAM_ID: ${{ secrets.APPLE_TEAM_ID }}
           APPLE_PASSWORD: ${{ secrets.APPLE_PASSWORD }}
         run: |
+          # ตัดขึ้นบรรทัดใหม่ที่อาจติดมาตอนวางค่าในหน้าเว็บ
+          APPLE_SIGNING_IDENTITY="$(printf '%s' "${APPLE_SIGNING_IDENTITY:-}" | tr -d '\r\n')"
           # secret ที่ไม่ได้ตั้งจะเป็นค่าว่าง — ลบทิ้งเพื่อไม่ให้ build พยายาม sign ด้วยค่าว่าง
           for v in TAURI_SIGNING_PRIVATE_KEY APPLE_SIGNING_IDENTITY INSTALLER_SIGN_ID APPLE_ID APPLE_TEAM_ID APPLE_PASSWORD; do
             [ -n "${!v}" ] || unset "$v"
